@@ -1,6 +1,7 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ComparisonPoint } from "@/lib/pareto";
 import {
+  compareDecimalStrings,
   coordinateKey,
   formatAxisCost,
   formatAxisQ,
@@ -12,6 +13,8 @@ import {
 
 const WIDTH = 840;
 const HEIGHT = 440;
+const MIN_RENDERED_WIDTH = 760;
+const MARKER_HIT_RADIUS = 25;
 const MARGIN = { top: 30, right: 26, bottom: 68, left: 74 };
 const PLOT_LEFT = MARGIN.left;
 const PLOT_RIGHT = WIDTH - MARGIN.right;
@@ -56,6 +59,30 @@ export function ParetoChart({
   onSelect,
   searchQuery,
 }: ParetoChartProps) {
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const markerRefs = useRef<Map<string, SVGGElement>>(new Map());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState(false);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || points.length === 0) {
+      setCanScroll(false);
+      return;
+    }
+    const updateScrollState = () => {
+      setCanScroll(element.scrollWidth > element.clientWidth + 1);
+    };
+    updateScrollState();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateScrollState);
+      return () => window.removeEventListener("resize", updateScrollState);
+    }
+    const observer = new ResizeObserver(updateScrollState);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [points.length]);
+
   if (points.length === 0) {
     return (
       <div
@@ -195,26 +222,93 @@ export function ParetoChart({
     }));
   }
 
+  // Roving focus follows reading order: increasing cost, then increasing Q.
+  const navigationOrder = [...plotted].sort((a, b) => {
+    const costOrder = compareDecimalStrings(a.point.cost, b.point.cost);
+    if (costOrder !== 0) return costOrder;
+    if (a.point.intelligence !== b.point.intelligence) {
+      return a.point.intelligence - b.point.intelligence;
+    }
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  });
+  const navigationKeys = navigationOrder.map((entry) => entry.key);
+  const activeIndex = activeKey === null ? -1 : navigationKeys.indexOf(activeKey);
+  const selectedIndex =
+    selectedKey === null ? -1 : navigationKeys.indexOf(selectedKey);
+  const rovingIndex =
+    activeIndex >= 0 ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
+  const rovingKey = navigationKeys[rovingIndex] ?? null;
+
+  const focusMarkerAt = (index: number): void => {
+    if (navigationKeys.length === 0) return;
+    const clamped = Math.min(
+      navigationKeys.length - 1,
+      Math.max(0, index),
+    );
+    const targetKey = navigationKeys[clamped];
+    setActiveKey(targetKey);
+    markerRefs.current.get(targetKey)?.focus();
+  };
+
+  const selectKey = (key: string): void => {
+    setActiveKey(key);
+    onSelect(key);
+  };
+
   const handleKeyDown = (
     event: KeyboardEvent<SVGGElement>,
     key: string,
   ): void => {
-    if (event.key === "Enter" || event.key === " ") {
+    const currentIndex = navigationKeys.indexOf(key);
+    const baseIndex = currentIndex >= 0 ? currentIndex : rovingIndex;
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
-      onSelect(key);
+      focusMarkerAt(baseIndex - 1);
+      return;
+    }
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      event.preventDefault();
+      focusMarkerAt(baseIndex + 1);
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      focusMarkerAt(0);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      focusMarkerAt(navigationKeys.length - 1);
+      return;
+    }
+    if (
+      event.key === "Enter" ||
+      event.key === " " ||
+      event.key === "Spacebar"
+    ) {
+      event.preventDefault();
+      selectKey(key);
     }
   };
 
   return (
-    <div className="w-full">
-      <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className="h-auto w-full"
-        preserveAspectRatio="xMidYMid meet"
-        role="group"
-        aria-label="Scatter plot of intelligence versus weighted cost. Full values are listed in the tables below."
-        aria-describedby="chart-description"
-      >
+    <div
+      ref={scrollRef}
+      role="region"
+      aria-label="Scrollable chart"
+      tabIndex={canScroll ? 0 : undefined}
+      className="w-full overflow-x-auto overscroll-x-contain rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+    >
+      <div style={{ minWidth: MIN_RENDERED_WIDTH }}>
+        <svg
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          className="block h-auto w-full"
+          preserveAspectRatio="xMidYMid meet"
+          role="group"
+          aria-label="Scatter plot of intelligence versus weighted cost. Full values are listed in the tables below."
+          aria-describedby="chart-description"
+        >
         <title>Intelligence versus weighted cost</title>
 
         {/* Plot background */}
@@ -392,19 +486,27 @@ export function ParetoChart({
           return (
             <g
               key={key}
+              ref={(node) => {
+                if (node) {
+                  markerRefs.current.set(key, node);
+                } else {
+                  markerRefs.current.delete(key);
+                }
+              }}
               role="button"
-              tabIndex={0}
+              tabIndex={key === rovingKey ? 0 : -1}
               aria-label={ariaLabel}
               aria-pressed={isSelected}
               className="chart-point"
-              onClick={() => onSelect(key)}
+              onFocus={() => setActiveKey(key)}
+              onClick={() => selectKey(key)}
               onKeyDown={(event) => handleKeyDown(event, key)}
             >
               <title>{ariaLabel}</title>
               <circle
                 cx={cx}
                 cy={cy}
-                r={17}
+                r={MARKER_HIT_RADIUS}
                 fill="transparent"
                 className="chart-focus-ring"
                 strokeWidth="2"
@@ -501,7 +603,8 @@ export function ParetoChart({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 }

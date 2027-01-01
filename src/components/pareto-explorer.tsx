@@ -1,5 +1,6 @@
 "use client";
 
+import Decimal from "decimal.js";
 import { useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import {
@@ -45,6 +46,44 @@ const CATEGORY_TITLES: Record<MissingDataCategory, string> = {
   both: "Missing or unusable intelligence and pricing (both)",
 };
 
+type ParsedPercent = {
+  value: number;
+  display: string;
+  complementValue: number;
+  complementDisplay: string;
+};
+
+function formatPercentValue(value: number): string {
+  return new Decimal(value).toFixed();
+}
+
+function parsePercent(raw: string): ParsedPercent | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  let parsed: Decimal;
+  try {
+    parsed = new Decimal(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed.isFinite()) return null;
+
+  const clamped = parsed.lt(0)
+    ? new Decimal(0)
+    : parsed.gt(100)
+      ? new Decimal(100)
+      : parsed;
+  const normalized = clamped.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const complement = new Decimal(100).minus(normalized);
+
+  return {
+    value: normalized.toNumber(),
+    display: normalized.toFixed(),
+    complementValue: complement.toNumber(),
+    complementDisplay: complement.toFixed(),
+  };
+}
+
 function PercentInput({
   id,
   label,
@@ -70,10 +109,10 @@ function PercentInput({
         <input
           id={id}
           type="number"
-          inputMode="numeric"
+          inputMode="decimal"
           min={0}
           max={100}
-          step={1}
+          step={0.01}
           value={text}
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}
@@ -119,37 +158,29 @@ export function ParetoExplorer({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const updateInput = (raw: string): void => {
-    setSelectedKey(null);
     if (raw.trim() === "") {
       setInputText("");
-      setRatio({ input: 0, output: 100 });
-      setOutputText("100");
       return;
     }
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.min(100, Math.max(0, parsed));
-    const nextOutput = 100 - clamped;
-    setInputText(clamped === parsed ? raw : String(clamped));
-    setOutputText(String(nextOutput));
-    setRatio({ input: clamped, output: nextOutput });
+    const parsed = parsePercent(raw);
+    if (!parsed) return;
+    setSelectedKey(null);
+    setInputText(parsed.display);
+    setOutputText(parsed.complementDisplay);
+    setRatio({ input: parsed.value, output: parsed.complementValue });
   };
 
   const updateOutput = (raw: string): void => {
-    setSelectedKey(null);
     if (raw.trim() === "") {
       setOutputText("");
-      setRatio({ input: 100, output: 0 });
-      setInputText("100");
       return;
     }
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    const clamped = Math.min(100, Math.max(0, parsed));
-    const nextInput = 100 - clamped;
-    setOutputText(clamped === parsed ? raw : String(clamped));
-    setInputText(String(nextInput));
-    setRatio({ input: nextInput, output: clamped });
+    const parsed = parsePercent(raw);
+    if (!parsed) return;
+    setSelectedKey(null);
+    setInputText(parsed.complementDisplay);
+    setOutputText(parsed.display);
+    setRatio({ input: parsed.complementValue, output: parsed.value });
   };
 
   const comparison = useMemo(
@@ -297,14 +328,14 @@ export function ParetoExplorer({
                 label="Input %"
                 text={inputText}
                 onChange={updateInput}
-                onBlur={() => setInputText(String(ratio.input))}
+                onBlur={() => setInputText(formatPercentValue(ratio.input))}
               />
               <PercentInput
                 id="output-percent"
                 label="Output %"
                 text={outputText}
                 onChange={updateOutput}
-                onBlur={() => setOutputText(String(ratio.output))}
+                onBlur={() => setOutputText(formatPercentValue(ratio.output))}
               />
               <p
                 aria-live="polite"
@@ -429,7 +460,11 @@ export function ParetoExplorer({
           role="region"
           aria-label="Selected coordinate details"
           aria-live="polite"
-          className="mt-5 rounded-xl border border-white/10 bg-zinc-900/60 p-4 sm:p-5"
+          className={`mt-5 rounded-xl border p-4 transition-colors sm:p-5 ${
+            selectedPoint
+              ? "border-amber-300/40 bg-amber-300/[0.05]"
+              : "border-white/10 bg-zinc-900/60"
+          }`}
         >
           {selectedPoint ? (
             <div className="space-y-4">
@@ -717,69 +752,6 @@ export function ParetoExplorer({
         </div>
       </section>
 
-      {/* Not compared */}
-      <section
-        aria-labelledby="not-compared-heading"
-        className="rounded-2xl border border-white/10 bg-zinc-950/70 p-5 sm:p-6"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2
-              id="not-compared-heading"
-              className="text-lg font-medium tracking-tight text-zinc-100"
-            >
-              Not compared
-            </h2>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-zinc-400">
-              In-scope models missing or with unusable intelligence or pricing
-              data. Each entry appears once with its exact unusable fields.
-            </p>
-          </div>
-          <p className="font-mono text-xs text-zinc-500">
-            {snapshot.notCompared.length} total
-          </p>
-        </div>
-
-        {snapshot.notCompared.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-5 text-sm text-zinc-400">
-            All in-scope models have usable intelligence and pricing data, so
-            none are listed here.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-5">
-            {notComparedGroups.map((group) => (
-              <div key={group.category}>
-                <h3 className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-zinc-200">
-                  <span>{group.title}</span>
-                  <span className="font-mono text-xs font-normal text-zinc-500">
-                    ({group.entries.length}{" "}
-                    {group.entries.length === 1 ? "model" : "models"})
-                  </span>
-                </h3>
-                <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {group.entries.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
-                    >
-                      <p className="break-words text-sm font-medium text-zinc-100">
-                        {entry.name}
-                      </p>
-                      <p className="mt-1 text-xs leading-5 text-zinc-400">
-                        Missing or unusable:{" "}
-                        {entry.missingFields
-                          .map((field) => MISSING_FIELD_LABELS[field])
-                          .join(", ")}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       {/* Method */}
       <section
         aria-labelledby="method-heading"
@@ -885,6 +857,69 @@ export function ParetoExplorer({
             </p>
           </article>
         </div>
+      </section>
+
+      {/* Not compared */}
+      <section
+        aria-labelledby="not-compared-heading"
+        className="rounded-2xl border border-white/10 bg-zinc-950/70 p-5 sm:p-6"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2
+              id="not-compared-heading"
+              className="text-lg font-medium tracking-tight text-zinc-100"
+            >
+              Not compared
+            </h2>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-zinc-400">
+              In-scope models missing or with unusable intelligence or pricing
+              data. Each entry appears once with its exact unusable fields.
+            </p>
+          </div>
+          <p className="font-mono text-xs text-zinc-500">
+            {snapshot.notCompared.length} total
+          </p>
+        </div>
+
+        {snapshot.notCompared.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-white/10 bg-white/[0.02] p-5 text-sm text-zinc-400">
+            All in-scope models have usable intelligence and pricing data, so
+            none are listed here.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-5">
+            {notComparedGroups.map((group) => (
+              <div key={group.category}>
+                <h3 className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-zinc-200">
+                  <span>{group.title}</span>
+                  <span className="font-mono text-xs font-normal text-zinc-500">
+                    ({group.entries.length}{" "}
+                    {group.entries.length === 1 ? "model" : "models"})
+                  </span>
+                </h3>
+                <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {group.entries.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
+                    >
+                      <p className="break-words text-sm font-medium text-zinc-100">
+                        {entry.name}
+                      </p>
+                      <p className="mt-1 text-xs leading-5 text-zinc-400">
+                        Missing or unusable:{" "}
+                        {entry.missingFields
+                          .map((field) => MISSING_FIELD_LABELS[field])
+                          .join(", ")}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
