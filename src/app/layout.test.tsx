@@ -18,7 +18,7 @@ const ANALYTICS_MARKER = "[data-analytics-boundary]";
 
 function renderLayout(): Document {
   const markup = renderToStaticMarkup(
-    <RootLayout>
+    <RootLayout params={Promise.resolve({})}>
       <main id="page-children">
         <p>Page content</p>
       </main>
