@@ -4,6 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ParetoExplorer } from "@/components/pareto-explorer";
 import {
+  markerClientCenter,
+  pointerClick,
+} from "@/test/chart-interaction";
+import {
   EXTREME_POSITIVE_PRICE_PER_TOKEN,
   INTELLIGENCE,
   PRICES_PER_TOKEN,
@@ -812,7 +816,11 @@ describe("chart markers, details, and roving keyboard", () => {
     const topTier = chartMarker("topTier");
     const lagging = chartMarker("lagging");
 
-    await user.click(lagging);
+    const chartSurface = screen.getByRole("group", {
+      name: /scatter plot/i,
+    });
+    const laggingCenter = markerClientCenter(lagging);
+    pointerClick(chartSurface, laggingCenter.x, laggingCenter.y, "mouse");
 
     const laggingText = normalizedText(selectedDetailsRegion());
     expect(laggingText).toContain("Lagging Model");
