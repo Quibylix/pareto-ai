@@ -1,12 +1,26 @@
 import { cacheLife } from "next/cache";
-import type { ModelSnapshot, RawModel } from "@/lib/pareto";
+import { openRouterModelsResponseSchema } from "@/lib/openrouter-schema";
+import type { ModelSnapshot } from "@/lib/pareto";
 import { buildSnapshot } from "@/lib/pareto";
 
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 const UPSTREAM_TIMEOUT_MS = 10_000;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function describeMalformedLocation(path: readonly PropertyKey[]): string {
+  if (path.length === 0) {
+    return "payload";
+  }
+
+  const [root, index, field] = path;
+  if (root !== "data" || typeof index !== "number") {
+    return "data";
+  }
+
+  if (field === "id") {
+    return `data[${index}].id`;
+  }
+
+  return `data[${index}]`;
 }
 
 function describeError(error: unknown): string {
@@ -69,31 +83,18 @@ export async function fetchModelsSnapshot(): Promise<ModelSnapshot> {
     );
   }
 
-  if (!isRecord(payload) || !Array.isArray(payload.data)) {
+  const parsed = openRouterModelsResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    const issuePath = parsed.error.issues[0]?.path ?? [];
+    const location = describeMalformedLocation(issuePath);
     throw new Error(
-      'Failed to load OpenRouter models: malformed payload; expected a JSON object with a "data" array.',
+      `Failed to load OpenRouter models: malformed payload at ${location}.`,
     );
-  }
-
-  for (let index = 0; index < payload.data.length; index += 1) {
-    const entry = payload.data[index];
-
-    if (!isRecord(entry)) {
-      throw new Error(
-        `Failed to load OpenRouter models: malformed payload; entry at index ${index} is not an object.`,
-      );
-    }
-
-    if (typeof entry.id !== "string" || entry.id.length === 0) {
-      throw new Error(
-        `Failed to load OpenRouter models: malformed payload; entry at index ${index} is missing a valid id.`,
-      );
-    }
   }
 
   const fetchedAt = new Date().toISOString();
 
-  return buildSnapshot(payload.data as RawModel[], fetchedAt);
+  return buildSnapshot(parsed.data.data, fetchedAt);
 }
 
 export async function getModelsSnapshot(): Promise<ModelSnapshot> {
