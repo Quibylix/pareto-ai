@@ -349,8 +349,7 @@ export function ParetoExplorer({
             </p>
             <p className="mt-1 text-xs leading-5 text-zinc-500">
               Model catalog: OpenRouter. Intelligence scores: Artificial
-              Analysis. Counts reconcile as compared + not compared + excluded
-              by scope = total entries.
+              Analysis.
             </p>
           </div>
         </div>
@@ -370,8 +369,8 @@ export function ParetoExplorer({
               Cost weighting
             </h2>
             <p className="mt-1 max-w-xl text-sm leading-6 text-zinc-400">
-              Weight prompt and completion prices to recalculate every cost,
-              the frontier, and axis labels. Input and Output always total 100.
+              Weight prompt and completion prices to recalculate every cost, the
+              frontier, and axis labels. Input and Output always total 100.
             </p>
             <div className="mt-4 flex flex-wrap items-end gap-4">
               <PercentInput
@@ -436,9 +435,12 @@ export function ParetoExplorer({
             >
               Intelligence vs. weighted cost
             </h2>
-            <p id="chart-description" className="mt-1 text-sm leading-6 text-zinc-400">
-              Higher intelligence and lower cost are better. Cost is USD per
-              1M tokens weighted {String(ratio.input)}% input /{" "}
+            <p
+              id="chart-description"
+              className="mt-1 text-sm leading-6 text-zinc-400"
+            >
+              Higher intelligence and lower cost are better. Cost is USD per 1M
+              tokens weighted {String(ratio.input)}% input /{" "}
               {String(ratio.output)}% output. Positive costs use a logarithmic
               scale; zero-cost models sit in the Free lane.
             </p>
@@ -541,9 +543,7 @@ export function ParetoExplorer({
 
               <dl className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-                  <dt className="text-xs text-zinc-400">
-                    Intelligence (Q)
-                  </dt>
+                  <dt className="text-xs text-zinc-400">Intelligence (Q)</dt>
                   <dd className="mt-1 font-mono text-lg text-zinc-100">
                     {formatQ(selectedPoint.intelligence)}
                   </dd>
@@ -638,9 +638,9 @@ export function ParetoExplorer({
         <ScrollableTableRegion label="Scrollable frontier models table">
           <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
             <caption className="sr-only">
-              Models on the Pareto frontier at the current input and output
-              cost weighting, with intelligence, weighted cost, and raw prompt
-              and completion prices per 1M tokens.
+              Models on the Pareto frontier at the current input and output cost
+              weighting, with intelligence, weighted cost, and raw prompt and
+              completion prices per 1M tokens.
             </caption>
             <thead>
               <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-zinc-400">
@@ -730,9 +730,8 @@ export function ParetoExplorer({
         <ScrollableTableRegion label="Scrollable all compared models table">
           <table className="w-full min-w-[52rem] border-collapse text-left text-sm">
             <caption className="sr-only">
-              All compared models with intelligence, current weighted cost,
-              raw prompt and completion prices per 1M tokens, and frontier
-              status.
+              All compared models with intelligence, current weighted cost, raw
+              prompt and completion prices per 1M tokens, and frontier status.
             </caption>
             <thead>
               <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-zinc-400">
@@ -822,8 +821,8 @@ export function ParetoExplorer({
             <p className="mt-2 text-sm leading-6 text-zinc-300">
               Weighted cost per 1M tokens ={" "}
               <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-xs text-zinc-100">
-                (input % × prompt price per 1M + output % × completion price
-                per 1M) / 100
+                (input % × prompt price per 1M + output % × completion price per
+                1M) / 100
               </code>
               .
             </p>
@@ -854,9 +853,8 @@ export function ParetoExplorer({
             <p className="mt-2 text-sm leading-6 text-zinc-300">
               Q is the Artificial Analysis intelligence index from the
               OpenRouter model entry. Higher Q is better; zero is a usable
-              score.
-              Prompt and completion prices come from OpenRouter as USD per
-              token and are shown here per 1M tokens.
+              score. Prompt and completion prices come from OpenRouter as USD
+              per token and are shown here per 1M tokens.
             </p>
           </article>
 
@@ -868,11 +866,11 @@ export function ParetoExplorer({
               Model B dominates model A when B has at least as high Q and no
               higher weighted cost than A, with at least one inequality strict.
               Equal Q and equal weighted cost are equivalent, not dominance:
-              equivalent models share one coordinate and none dominates
-              another. The frontier is every nondominated coordinate, sorted
-              by increasing cost, and is drawn as a step-after staircase
-              through the frontier markers (no line for fewer than two
-              frontier coordinates).
+              equivalent models share one coordinate and none dominates another.
+              The frontier is every nondominated coordinate, sorted by
+              increasing cost, and is drawn as a step-after staircase through
+              the frontier markers (no line for fewer than two frontier
+              coordinates).
             </p>
           </article>
 
@@ -882,7 +880,8 @@ export function ParetoExplorer({
             </h3>
             <p className="mt-2 text-sm leading-6 text-zinc-300">
               Out-of-scope entries are removed before eligibility checks: IDs
-              ending in <code className="font-mono text-xs text-zinc-100">:batch</code>,{" "}
+              ending in{" "}
+              <code className="font-mono text-xs text-zinc-100">:batch</code>,{" "}
               <code className="font-mono text-xs text-zinc-100">:tee</code>, or{" "}
               <code className="font-mono text-xs text-zinc-100">:free</code>,
               IDs starting with{" "}
@@ -897,14 +896,14 @@ export function ParetoExplorer({
               Handling not-compared models
             </h3>
             <p className="mt-2 text-sm leading-6 text-zinc-300">
-              Every remaining in-scope entry is eligible only when Q is a
-              finite number and both prompt and completion prices are finite,
-              non-negative numbers. Eligible entries are compared regardless
-              of the input/output weighting. In-scope entries failing
-              eligibility are excluded from the chart and both comparison
-              tables, and are listed once in the Not compared section with the
-              exact missing or unusable fields (Intelligence, Prompt price,
-              and/or Completion price).
+              Every remaining in-scope entry is eligible only when Q is a finite
+              number and both prompt and completion prices are finite,
+              non-negative numbers. Eligible entries are compared regardless of
+              the input/output weighting. In-scope entries failing eligibility
+              are excluded from the chart and both comparison tables, and are
+              listed once in the Not compared section with the exact missing or
+              unusable fields (Intelligence, Prompt price, and/or Completion
+              price).
             </p>
           </article>
         </div>
@@ -975,3 +974,4 @@ export function ParetoExplorer({
     </div>
   );
 }
+

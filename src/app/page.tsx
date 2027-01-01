@@ -37,7 +37,7 @@ function SnapshotLoading() {
         Loading snapshot
       </p>
       <p className="text-lg font-medium text-zinc-100">
-        Fetching the hourly OpenRouter model snapshot…
+        Fetching the OpenRouter model snapshot…
       </p>
       <p className="text-sm leading-6 text-zinc-400">
         Intelligence and pricing data are loaded on the server and cached for
@@ -59,9 +59,6 @@ export default function Home() {
         <span className="font-mono text-sm tracking-tight text-zinc-200">
           pareto<span className="text-amber-300">/</span>ai
         </span>
-        <span className="rounded-full border border-white/10 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-400">
-          Hourly snapshot
-        </span>
       </header>
 
       <main className="flex-1 py-10 sm:py-14">
@@ -70,13 +67,12 @@ export default function Home() {
             Intelligence × cost
           </p>
           <h1 className="mt-4 text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
-            The models worth{" "}
-            <span className="text-zinc-500">paying for.</span>
+            The models worth <span className="text-zinc-500">paying for.</span>
           </h1>
           <p className="mt-5 max-w-2xl text-base leading-7 text-zinc-400 sm:text-lg sm:leading-8">
-            A Pareto frontier for language models. Every comparable model from
-            OpenRouter becomes a point; the frontier connects the ones nothing
-            else beats on both intelligence and weighted cost.
+            A Pareto frontier for language models. The frontier connects the
+            OpenRouter models nothing else beats on both intelligence and
+            weighted cost.
           </p>
         </div>
 
