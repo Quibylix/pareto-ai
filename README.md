@@ -63,9 +63,9 @@ provides one) or accept one refresh per instance per hour.
 
 The root layout mounts Vercel Web Analytics (`<Analytics />` from
 `@vercel/analytics/next`) for every page. It is client-side only, adds no
-visible UI, and does not run in development. To collect production data,
-enable Web Analytics for the project in the Vercel dashboard; no application
-environment variables or API keys are required.
+visible UI, and does not send tracking data in development. To collect
+production data, enable Web Analytics for the project in the Vercel dashboard;
+no application environment variables or API keys are required.
 
 ## Stack
 
