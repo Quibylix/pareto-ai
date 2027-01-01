@@ -36,6 +36,14 @@ const PLOT_BOTTOM = HEIGHT - MARGIN.bottom;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 const MAX_X_TICKS = 8;
+const COORDINATE_SCALE = 1000;
+const ChartDecimal = Decimal.clone({ precision: 40 });
+
+// Keep SVG geometry identical across runtimes. Engine math functions can
+// differ in the last bit, which React reports as a hydration mismatch.
+function roundCoordinate(value: number): number {
+  return Math.round(value * COORDINATE_SCALE) / COORDINATE_SCALE;
+}
 
 type ParetoChartProps = {
   points: ComparisonPoint[];
@@ -59,8 +67,7 @@ type CostScale = {
 };
 
 function log10FromDecimal(value: Decimal): number {
-  const [mantissa, exponent] = value.toExponential().split("e");
-  return Number(exponent) + Math.log10(Number(mantissa));
+  return ChartDecimal.log10(value).toNumber();
 }
 
 function parseCostScale(cost: string): CostScale {
@@ -79,10 +86,10 @@ function parseCostScale(cost: string): CostScale {
 function formatAxisCostAtLog(log10: number): string {
   if (!Number.isFinite(log10)) return "";
   if (log10 >= -6 && log10 <= 20) {
-    return formatAxisCost(10 ** log10);
+    return formatAxisCost(ChartDecimal.pow(10, log10).toNumber());
   }
   const exponent = Math.floor(log10);
-  const mantissa = 10 ** (log10 - exponent);
+  const mantissa = ChartDecimal.pow(10, log10 - exponent).toNumber();
   const rounded = Number(mantissa.toPrecision(3));
   return `$${rounded}e${exponent >= 0 ? "+" : ""}${exponent}`;
 }
@@ -288,10 +295,10 @@ export function ParetoChart({
 
   const xForLog = (log10: number): number => {
     if (positiveCosts.length === 0) {
-      return (positiveLeft + positiveRight) / 2;
+      return roundCoordinate((positiveLeft + positiveRight) / 2);
     }
     const t = (log10 - logMin) / (logMax - logMin);
-    return positiveLeft + t * (positiveRight - positiveLeft);
+    return roundCoordinate(positiveLeft + t * (positiveRight - positiveLeft));
   };
 
   const xForScale = (scale: CostScale): number =>
@@ -316,7 +323,7 @@ export function ParetoChart({
 
   const yForQ = (value: number): number => {
     const t = (value - qMin) / (qMax - qMin);
-    return PLOT_BOTTOM - t * PLOT_HEIGHT;
+    return roundCoordinate(PLOT_BOTTOM - t * PLOT_HEIGHT);
   };
 
   const plotted: PlottedPoint[] = points.map((point) => {
