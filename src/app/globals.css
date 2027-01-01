@@ -12,18 +12,19 @@ body {
 }
 
 .chart-point {
-  cursor: pointer;
   outline: none;
+  pointer-events: none;
+}
+
+.chart-point * {
+  pointer-events: none;
 }
 
 .chart-point .chart-focus-ring {
   stroke: transparent;
+  pointer-events: none;
 }
 
 .chart-point:focus-visible .chart-focus-ring {
   stroke: #fcd34d;
-}
-
-.chart-point:hover .chart-marker {
-  filter: brightness(1.25);
 }

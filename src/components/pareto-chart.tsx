@@ -1,5 +1,13 @@
 import Decimal from "decimal.js";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { ComparisonPoint } from "@/lib/pareto";
 import {
   compareDecimalStrings,
@@ -15,7 +23,11 @@ import {
 const WIDTH = 840;
 const HEIGHT = 440;
 const MIN_RENDERED_WIDTH = 760;
-const MARKER_HIT_RADIUS = 25;
+const POINTER_HIT_RADIUS = 25;
+const POINTER_HIT_RADIUS_SQ = POINTER_HIT_RADIUS * POINTER_HIT_RADIUS;
+const HIT_DISTANCE_EPSILON = 1e-9;
+const DISTANCE_TIE_RELATIVE_TOLERANCE = 1e-9;
+const FOCUS_RING_RADIUS = 25;
 const MARGIN = { top: 30, right: 26, bottom: 68, left: 74 };
 const PLOT_LEFT = MARGIN.left;
 const PLOT_RIGHT = WIDTH - MARGIN.right;
@@ -84,6 +96,69 @@ function stepAfterPath(coordinates: Array<{ x: number; y: number }>): string {
   return path;
 }
 
+type SvgScreenMatrix = {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+};
+
+function readSvgScreenMatrix(svg: SVGSVGElement): SvgScreenMatrix | null {
+  if (typeof svg.getScreenCTM !== "function") return null;
+  let raw: Partial<SvgScreenMatrix> | null;
+  try {
+    raw = svg.getScreenCTM() as Partial<SvgScreenMatrix> | null;
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  const matrix: SvgScreenMatrix = {
+    a: raw.a ?? 1,
+    b: raw.b ?? 0,
+    c: raw.c ?? 0,
+    d: raw.d ?? 1,
+    e: raw.e ?? 0,
+    f: raw.f ?? 0,
+  };
+  return [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(
+    (value) => typeof value === "number" && Number.isFinite(value),
+  )
+    ? matrix
+    : null;
+}
+
+function createSvgClientMapper(
+  svg: SVGSVGElement,
+): (x: number, y: number) => { x: number; y: number } {
+  const matrix = readSvgScreenMatrix(svg);
+  if (matrix) {
+    return (x, y) => ({
+      x: matrix.a * x + matrix.c * y + matrix.e,
+      y: matrix.b * x + matrix.d * y + matrix.f,
+    });
+  }
+
+  const rect = svg.getBoundingClientRect();
+  if (
+    Number.isFinite(rect.width) &&
+    Number.isFinite(rect.height) &&
+    rect.width > 0 &&
+    rect.height > 0
+  ) {
+    const scale = Math.min(rect.width / WIDTH, rect.height / HEIGHT);
+    const offsetX = rect.left + (rect.width - WIDTH * scale) / 2;
+    const offsetY = rect.top + (rect.height - HEIGHT * scale) / 2;
+    return (x, y) => ({
+      x: offsetX + x * scale,
+      y: offsetY + y * scale,
+    });
+  }
+
+  return (x, y) => ({ x, y });
+}
+
 export function ParetoChart({
   points,
   selectedKey,
@@ -91,28 +166,59 @@ export function ParetoChart({
   searchQuery,
 }: ParetoChartProps) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const hoveredKeyRef = useRef<string | null>(null);
   const markerRefs = useRef<Map<string, SVGGElement>>(new Map());
   const scrollRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const suppressMouseCompatRef = useRef(false);
   const [canScroll, setCanScroll] = useState(false);
 
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (!element || points.length === 0) {
-      setCanScroll(false);
-      return;
+  const clearHover = useCallback((): void => {
+    if (hoveredKeyRef.current !== null) {
+      hoveredKeyRef.current = null;
+      setHoveredKey(null);
     }
+  }, []);
+
+  const pointsSignature = points
+    .map((point) => `${coordinateKey(point)}|${point.cost}|${point.intelligence}`)
+    .join(";");
+
+  useEffect(() => {
+    clearHover();
+  }, [clearHover, pointsSignature]);
+
+  const hasPoints = points.length > 0;
+
+  useEffect(() => {
+    if (!hasPoints) return;
+    const element = scrollRef.current;
+    if (!element) return;
     const updateScrollState = () => {
       setCanScroll(element.scrollWidth > element.clientWidth + 1);
     };
+    const handleResize = () => {
+      updateScrollState();
+      clearHover();
+    };
     updateScrollState();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", updateScrollState);
-      return () => window.removeEventListener("resize", updateScrollState);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", clearHover, true);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(handleResize);
+      observer.observe(element);
+      if (element.firstElementChild) {
+        observer.observe(element.firstElementChild);
+      }
     }
-    const observer = new ResizeObserver(updateScrollState);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [points.length]);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", clearHover, true);
+      observer?.disconnect();
+    };
+  }, [clearHover, hasPoints]);
 
   if (points.length === 0) {
     return (
@@ -316,6 +422,10 @@ export function ParetoChart({
   const rovingIndex =
     activeIndex >= 0 ? activeIndex : selectedIndex >= 0 ? selectedIndex : 0;
   const rovingKey = navigationKeys[rovingIndex] ?? null;
+  const hoveredPointKey =
+    hoveredKey !== null && navigationKeys.includes(hoveredKey)
+      ? hoveredKey
+      : null;
 
   const focusMarkerAt = (index: number): void => {
     if (navigationKeys.length === 0) return;
@@ -331,6 +441,159 @@ export function ParetoChart({
   const selectKey = (key: string): void => {
     setActiveKey(key);
     onSelect(key);
+  };
+
+  const nearestKeyAt = (clientX: number, clientY: number): string | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const mapPoint = createSvgClientMapper(svg);
+    let nearestKey: string | null = null;
+    let nearestDistanceSq = Number.POSITIVE_INFINITY;
+    const hitRadiusSq =
+      POINTER_HIT_RADIUS_SQ +
+      Math.max(
+        HIT_DISTANCE_EPSILON,
+        POINTER_HIT_RADIUS_SQ * DISTANCE_TIE_RELATIVE_TOLERANCE,
+      );
+    // Iterate in reading order and keep the first point on an approximate tie.
+    for (const entry of navigationOrder) {
+      const screen = mapPoint(entry.cx, entry.cy);
+      const dx = screen.x - clientX;
+      const dy = screen.y - clientY;
+      const distanceSq = dx * dx + dy * dy;
+      if (distanceSq > hitRadiusSq) continue;
+      if (nearestKey === null) {
+        nearestDistanceSq = distanceSq;
+        nearestKey = entry.key;
+        continue;
+      }
+      const tieTolerance = Math.max(
+        HIT_DISTANCE_EPSILON,
+        nearestDistanceSq * DISTANCE_TIE_RELATIVE_TOLERANCE,
+      );
+      if (distanceSq < nearestDistanceSq - tieTolerance) {
+        nearestDistanceSq = distanceSq;
+        nearestKey = entry.key;
+      }
+    }
+    return nearestKey;
+  };
+
+  const updateHoverAt = (clientX: number, clientY: number): void => {
+    const nextKey = nearestKeyAt(clientX, clientY);
+    if (hoveredKeyRef.current !== nextKey) {
+      hoveredKeyRef.current = nextKey;
+      setHoveredKey(nextKey);
+    }
+  };
+
+  const handlePointerMove = (
+    event: ReactPointerEvent<SVGSVGElement>,
+  ): void => {
+    const pointerType = event.pointerType || "mouse";
+    if (pointerType === "touch") {
+      suppressMouseCompatRef.current = true;
+      clearHover();
+      return;
+    }
+    suppressMouseCompatRef.current = false;
+    updateHoverAt(event.clientX, event.clientY);
+  };
+
+  const handleMouseMove = (event: ReactMouseEvent<SVGSVGElement>): void => {
+    if (suppressMouseCompatRef.current) return;
+    updateHoverAt(event.clientX, event.clientY);
+  };
+
+  const handlePointerLeave = (): void => {
+    clearHover();
+  };
+
+  const handleMouseLeave = (): void => {
+    clearHover();
+  };
+
+  const isLeavingSvg = (
+    currentTarget: SVGSVGElement,
+    relatedTarget: EventTarget | null,
+  ): boolean =>
+    !(relatedTarget instanceof Node && currentTarget.contains(relatedTarget));
+
+  const handlePointerOut = (
+    event: ReactPointerEvent<SVGSVGElement>,
+  ): void => {
+    if (isLeavingSvg(event.currentTarget, event.relatedTarget)) {
+      clearHover();
+    }
+  };
+
+  const handleMouseOut = (event: ReactMouseEvent<SVGSVGElement>): void => {
+    if (isLeavingSvg(event.currentTarget, event.relatedTarget)) {
+      clearHover();
+    }
+  };
+
+  const handlePointerDown = (
+    event: ReactPointerEvent<SVGSVGElement>,
+  ): void => {
+    if ((event.pointerType || "mouse") === "touch") {
+      suppressMouseCompatRef.current = true;
+      clearHover();
+    } else {
+      suppressMouseCompatRef.current = false;
+    }
+  };
+
+  const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>): void => {
+    if ((event.pointerType || "mouse") === "touch") {
+      suppressMouseCompatRef.current = true;
+      clearHover();
+    } else {
+      suppressMouseCompatRef.current = false;
+    }
+  };
+
+  const handlePointerCancel = (
+    event: ReactPointerEvent<SVGSVGElement>,
+  ): void => {
+    if ((event.pointerType || "mouse") === "touch") {
+      suppressMouseCompatRef.current = true;
+    } else {
+      suppressMouseCompatRef.current = false;
+    }
+    clearHover();
+  };
+
+  const handleTouchStart = (): void => {
+    suppressMouseCompatRef.current = true;
+    clearHover();
+  };
+
+  const handleTouchEnd = (): void => {
+    suppressMouseCompatRef.current = true;
+    clearHover();
+  };
+
+  const handleTouchCancel = (): void => {
+    suppressMouseCompatRef.current = true;
+    clearHover();
+  };
+
+  const handleMarkerClick = (
+    event: ReactMouseEvent<SVGGElement>,
+    key: string,
+  ): void => {
+    // Markers are not pointer hit targets, so a click that reaches one is a
+    // non-pointer or assistive activation and selects that marker directly.
+    event.stopPropagation();
+    selectKey(key);
+  };
+
+  const handleChartClick = (event: ReactMouseEvent<SVGSVGElement>): void => {
+    const nearestKey = nearestKeyAt(event.clientX, event.clientY);
+    if (nearestKey !== null) {
+      selectKey(nearestKey);
+    }
   };
 
   const handleKeyDown = (
@@ -377,15 +640,31 @@ export function ParetoChart({
       aria-label="Scrollable chart"
       tabIndex={canScroll ? 0 : undefined}
       className="w-full overflow-x-auto overscroll-x-contain rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+      onScroll={clearHover}
     >
       <div style={{ minWidth: MIN_RENDERED_WIDTH }}>
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           className="block h-auto w-full"
           preserveAspectRatio="xMidYMid meet"
           role="group"
           aria-label="Scatter plot of intelligence versus weighted cost. Full values are listed in the tables below."
           aria-describedby="chart-description"
+          style={{ cursor: hoveredPointKey ? "pointer" : "default" }}
+          onPointerMove={handlePointerMove}
+          onPointerOut={handlePointerOut}
+          onPointerLeave={handlePointerLeave}
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onMouseMove={handleMouseMove}
+          onMouseOut={handleMouseOut}
+          onMouseLeave={handleMouseLeave}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
+          onClick={handleChartClick}
         >
         <title>Intelligence versus weighted cost</title>
 
@@ -523,6 +802,7 @@ export function ParetoChart({
         {orderedPoints.map((entry) => {
           const { point, key, cx, cy, isFrontier, matchesQuery } = entry;
           const isSelected = key === selectedKey;
+          const isHovered = key === hoveredPointKey;
           const modelCount = point.models.length;
           const firstName = point.models[0]?.name ?? "Unknown model";
           const namesLabel = point.models.map((model) => model.name).join(", ");
@@ -576,18 +856,21 @@ export function ParetoChart({
               aria-label={ariaLabel}
               aria-pressed={isSelected}
               className="chart-point"
+              pointerEvents="none"
+              style={{ pointerEvents: "none" }}
               onFocus={() => setActiveKey(key)}
-              onClick={() => selectKey(key)}
+              onClick={(event) => handleMarkerClick(event, key)}
               onKeyDown={(event) => handleKeyDown(event, key)}
             >
               <title>{ariaLabel}</title>
               <circle
                 cx={cx}
                 cy={cy}
-                r={MARKER_HIT_RADIUS}
-                fill="transparent"
+                r={FOCUS_RING_RADIUS}
+                fill="none"
                 className="chart-focus-ring"
                 strokeWidth="2"
+                pointerEvents="none"
               />
 
               {matchesQuery ? (
@@ -636,6 +919,9 @@ export function ParetoChart({
                     stroke="#fef3c7"
                     strokeWidth="1.5"
                     className="chart-marker"
+                    style={
+                      isHovered ? { filter: "brightness(1.25)" } : undefined
+                    }
                   />
                 </>
               ) : (
@@ -647,6 +933,9 @@ export function ParetoChart({
                   stroke="#d4d4d8"
                   strokeWidth="1"
                   className="chart-marker"
+                  style={
+                    isHovered ? { filter: "brightness(1.25)" } : undefined
+                  }
                 />
               )}
 
