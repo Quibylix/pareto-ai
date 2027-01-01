@@ -204,6 +204,7 @@ export function ParetoExplorer({
   const [outputText, setOutputText] = useState(String(DEFAULT_RATIO.output));
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [notComparedExpanded, setNotComparedExpanded] = useState(false);
 
   const updatePercent = (field: "input" | "output", raw: string): void => {
     const setEditedText = field === "input" ? setInputText : setOutputText;
@@ -938,37 +939,60 @@ export function ParetoExplorer({
             none are listed here.
           </p>
         ) : (
-          <div className="mt-4 space-y-5">
-            {notComparedGroups.map((group) => (
-              <div key={group.category}>
-                <h3 className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-zinc-200">
-                  <span>{group.title}</span>
-                  <span className="font-mono text-xs font-normal text-zinc-500">
-                    ({group.entries.length}{" "}
-                    {group.entries.length === 1 ? "model" : "models"})
-                  </span>
-                </h3>
-                <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {group.entries.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
-                    >
-                      <p className="break-words text-sm font-medium text-zinc-100">
-                        {entry.name}
-                      </p>
-                      <p className="mt-1 text-xs leading-5 text-zinc-400">
-                        Missing or unusable:{" "}
-                        {entry.missingFields
-                          .map((field) => MISSING_FIELD_LABELS[field])
-                          .join(", ")}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
+          <>
+            <div className="mt-4">
+              <button
+                type="button"
+                aria-expanded={notComparedExpanded}
+                aria-controls="not-compared-content"
+                onClick={() =>
+                  setNotComparedExpanded((expanded) => !expanded)
+                }
+                className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-zinc-300 transition hover:border-white/30 hover:text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+              >
+                {notComparedExpanded
+                  ? "Hide not compared models"
+                  : "Show not compared models"}
+              </button>
+            </div>
+            <div
+              id="not-compared-content"
+              className={
+                notComparedExpanded ? "mt-4 space-y-5" : undefined
+              }
+            >
+              {notComparedExpanded &&
+                notComparedGroups.map((group) => (
+                  <div key={group.category}>
+                    <h3 className="flex flex-wrap items-baseline gap-2 text-sm font-medium text-zinc-200">
+                      <span>{group.title}</span>
+                      <span className="font-mono text-xs font-normal text-zinc-500">
+                        ({group.entries.length}{" "}
+                        {group.entries.length === 1 ? "model" : "models"})
+                      </span>
+                    </h3>
+                    <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                      {group.entries.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
+                        >
+                          <p className="break-words text-sm font-medium text-zinc-100">
+                            {entry.name}
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-zinc-400">
+                            Missing or unusable:{" "}
+                            {entry.missingFields
+                              .map((field) => MISSING_FIELD_LABELS[field])
+                              .join(", ")}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+            </div>
+          </>
         )}
       </section>
     </div>
