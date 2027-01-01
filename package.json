@@ -11,6 +11,7 @@
     "test:e2e": "vitest run --config vitest.e2e.config.mts"
   },
   "dependencies": {
+    "@vercel/analytics": "^2.0.1",
     "decimal.js": "^10.6.0",
     "next": "16.5.3",
     "react": "19.3.1",
