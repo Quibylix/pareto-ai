@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ParetoExplorer } from "@/components/pareto-explorer";
 import {
+  EXTREME_POSITIVE_PRICE_PER_TOKEN,
   INTELLIGENCE,
   PRICES_PER_TOKEN,
   comparableModel,
@@ -31,6 +32,16 @@ function changePercent(label: "Input %" | "Output %", value: number): void {
   fireEvent.change(percentInput(label), {
     target: { value: String(value) },
   });
+}
+
+function expectDisplayedPercent(
+  label: "Input %" | "Output %",
+  expected: number,
+): void {
+  const value = percentInput(label).value;
+  expect(value.trim()).not.toBe("");
+  expect(Number(value)).toBe(expected);
+  expect(value).toMatch(/^\d+(?:\.\d{1,2})?$/);
 }
 
 function textElementContains(element: HTMLElement, name: string): boolean {
@@ -430,6 +441,133 @@ describe("ratio controls and comparison recomputation", () => {
   });
 });
 
+describe("decimal percentage typing", () => {
+  const ratioCostModel = comparableModel({
+    id: "vendor/ratio-cost-model",
+    name: "Ratio Cost Model",
+    intelligence: INTELLIGENCE.frontier,
+    promptPrice: PRICES_PER_TOKEN.hundred,
+    completionPrice: PRICES_PER_TOKEN.zero,
+  });
+  const steadyModel = comparableModel({
+    id: "vendor/steady-model",
+    name: "Steady Model",
+    intelligence: INTELLIGENCE.average,
+    promptPrice: PRICES_PER_TOKEN.two,
+    completionPrice: PRICES_PER_TOKEN.two,
+  });
+  const lowValueModel = comparableModel({
+    id: "vendor/low-value-model",
+    name: "Low Value Model",
+    intelligence: INTELLIGENCE.low,
+    promptPrice: PRICES_PER_TOKEN.five,
+    completionPrice: PRICES_PER_TOKEN.five,
+  });
+  const snapshot = makeSnapshot({
+    models: [ratioCostModel, steadyModel, lowValueModel],
+  });
+
+  const inputTypingCases = [
+    {
+      typed: "0.01",
+      expectedInput: 0.01,
+      expectedOutput: 99.99,
+      expectedCost: "0.01",
+      frontier: ["Ratio Cost Model"],
+      notFrontier: ["Steady Model", "Low Value Model"],
+    },
+    {
+      typed: "10.05",
+      expectedInput: 10.05,
+      expectedOutput: 89.95,
+      expectedCost: "10.05",
+      frontier: ["Ratio Cost Model", "Steady Model"],
+      notFrontier: ["Low Value Model"],
+    },
+    {
+      typed: "50.05",
+      expectedInput: 50.05,
+      expectedOutput: 49.95,
+      expectedCost: "50.05",
+      frontier: ["Ratio Cost Model", "Steady Model"],
+      notFrontier: ["Low Value Model"],
+    },
+    {
+      typed: "1.01",
+      expectedInput: 1.01,
+      expectedOutput: 98.99,
+      expectedCost: "1.01",
+      frontier: ["Ratio Cost Model"],
+      notFrontier: ["Steady Model", "Low Value Model"],
+    },
+    {
+      typed: "75.00",
+      expectedInput: 75,
+      expectedOutput: 25,
+      expectedCost: "75",
+      frontier: ["Ratio Cost Model", "Steady Model"],
+      notFrontier: ["Low Value Model"],
+    },
+    {
+      typed: "0.50",
+      expectedInput: 0.5,
+      expectedOutput: 99.5,
+      expectedCost: "0.5",
+      frontier: ["Ratio Cost Model"],
+      notFrontier: ["Steady Model", "Low Value Model"],
+    },
+  ];
+
+  it.each(inputTypingCases)(
+    "keeps per-keystroke decimal typing intact for Input % $typed",
+    async ({
+      typed,
+      expectedInput,
+      expectedOutput,
+      expectedCost,
+      frontier,
+      notFrontier,
+    }) => {
+      const user = userEvent.setup();
+      render(<ParetoExplorer snapshot={snapshot} />);
+
+      const input = percentInput("Input %");
+      await user.clear(input);
+      await user.type(input, typed);
+
+      expectDisplayedPercent("Input %", expectedInput);
+      expectDisplayedPercent("Output %", expectedOutput);
+      expectModelCellMatches(
+        "Ratio Cost Model",
+        /cost|\bc\b/i,
+        costPattern(expectedCost),
+      );
+      expectFrontierTable(frontier, notFrontier);
+    },
+  );
+
+  it("keeps per-keystroke decimal typing intact for Output %", async () => {
+    const user = userEvent.setup();
+    render(<ParetoExplorer snapshot={snapshot} />);
+
+    const output = percentInput("Output %");
+    await user.clear(output);
+    await user.type(output, "0.01");
+
+    expectDisplayedPercent("Output %", 0.01);
+    expectDisplayedPercent("Input %", 99.99);
+    expectModelCellMatches(
+      "Ratio Cost Model",
+      /cost|\bc\b/i,
+      costPattern("99.99"),
+    );
+    expectFrontierTable(
+      ["Ratio Cost Model", "Steady Model"],
+      ["Low Value Model"],
+    );
+  });
+});
+
 describe("zero cost and frontier presentation", () => {
   it("shows a Free lane for zero-cost comparable models", () => {
     const freeModel = comparableModel({
@@ -458,6 +596,31 @@ describe("zero cost and frontier presentation", () => {
     ).toBeGreaterThan(0);
     expectFrontierTable(["Zero Cost Model", "Paid Model"], []);
     expectAllComparedTable(["Zero Cost Model", "Paid Model"]);
+  });
+
+  it("never treats an extreme positive cost as free", () => {
+    const extremeCostModel = comparableModel({
+      id: "vendor/extreme-positive-cost",
+      name: "Extreme Cost Model",
+      intelligence: INTELLIGENCE.high,
+      promptPrice: EXTREME_POSITIVE_PRICE_PER_TOKEN,
+      completionPrice: EXTREME_POSITIVE_PRICE_PER_TOKEN,
+    });
+
+    render(
+      <ParetoExplorer
+        snapshot={makeSnapshot({ models: [extremeCostModel] })}
+      />,
+    );
+
+    expect(screen.queryAllByText(/^free(?:\s+lane)?$/i)).toHaveLength(0);
+    expectFrontierTable(["Extreme Cost Model"], []);
+    expectAllComparedTable(["Extreme Cost Model"]);
+    expect(
+      screen.getAllByRole("button", {
+        name: /(?=[\s\S]*Extreme Cost Model)(?=[\s\S]*(?:frontier|nondominated))/i,
+      }).length,
+    ).toBeGreaterThan(0);
   });
 
   it("distinguishes frontier models from dominated models in the tables", () => {

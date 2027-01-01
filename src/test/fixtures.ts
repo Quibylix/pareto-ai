@@ -33,10 +33,14 @@ export const PRICES_PER_TOKEN = {
   twelve: "0.000012",
   fifteen: "0.000015",
   forty: "0.000040",
+  hundred: "0.0001",
   tenth: "0.0000001",
   twoTenths: "0.0000002",
   threeTenths: "0.0000003",
 } as const;
+
+export const EXTREME_POSITIVE_PRICE_PER_TOKEN =
+  "1" + "0".repeat(394);
 
 export const INTELLIGENCE = {
   low: 30,
