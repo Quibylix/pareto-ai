@@ -1,8 +1,8 @@
 "use client";
 
 import Decimal from "decimal.js";
-import { useMemo, useState } from "react";
-import type { ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
 import {
   DEFAULT_RATIO,
   buildComparison,
@@ -53,6 +53,9 @@ type ParsedPercent = {
   complementDisplay: string;
 };
 
+const COMPLETE_PERCENT_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+const PARTIAL_PERCENT_PATTERN = /^[+-]?\.?$/;
+
 function formatPercentValue(value: number): string {
   return new Decimal(value).toFixed();
 }
@@ -73,7 +76,8 @@ function parsePercent(raw: string): ParsedPercent | null {
     : parsed.gt(100)
       ? new Decimal(100)
       : parsed;
-  const normalized = clamped.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const rounded = clamped.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  const normalized = rounded.isZero() ? new Decimal(0) : rounded;
   const complement = new Decimal(100).minus(normalized);
 
   return {
@@ -108,11 +112,10 @@ function PercentInput({
       <div className="flex items-center gap-1.5">
         <input
           id={id}
-          type="number"
+          type="text"
           inputMode="decimal"
-          min={0}
-          max={100}
-          step={0.01}
+          autoComplete="off"
+          spellCheck={false}
           value={text}
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}
@@ -122,6 +125,51 @@ function PercentInput({
           %
         </span>
       </div>
+    </div>
+  );
+}
+
+function ScrollableTableRegion({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const regionRef = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState(false);
+
+  useEffect(() => {
+    const element = regionRef.current;
+    if (!element) {
+      setCanScroll(false);
+      return;
+    }
+    const updateScrollState = () => {
+      setCanScroll(element.scrollWidth > element.clientWidth + 1);
+    };
+    updateScrollState();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateScrollState);
+      return () => window.removeEventListener("resize", updateScrollState);
+    }
+    const observer = new ResizeObserver(updateScrollState);
+    observer.observe(element);
+    if (element.firstElementChild) {
+      observer.observe(element.firstElementChild);
+    }
+    return () => observer.disconnect();
+  }, [children]);
+
+  return (
+    <div
+      ref={regionRef}
+      role="region"
+      aria-label={label}
+      tabIndex={canScroll ? 0 : undefined}
+      className="mt-4 overflow-x-auto overscroll-x-contain rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+    >
+      {children}
     </div>
   );
 }
@@ -157,31 +205,34 @@ export function ParetoExplorer({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  const updateInput = (raw: string): void => {
+  const updatePercent = (field: "input" | "output", raw: string): void => {
+    const setEditedText = field === "input" ? setInputText : setOutputText;
     if (raw.trim() === "") {
-      setInputText("");
+      setEditedText("");
       return;
     }
-    const parsed = parsePercent(raw);
+    const trimmed = raw.trim();
+    if (!COMPLETE_PERCENT_PATTERN.test(trimmed)) {
+      if (PARTIAL_PERCENT_PATTERN.test(trimmed)) {
+        setEditedText(raw);
+      }
+      return;
+    }
+    const parsed = parsePercent(trimmed);
     if (!parsed) return;
     setSelectedKey(null);
-    setInputText(parsed.display);
-    setOutputText(parsed.complementDisplay);
-    setRatio({ input: parsed.value, output: parsed.complementValue });
+    setEditedText(raw);
+    if (field === "input") {
+      setOutputText(parsed.complementDisplay);
+      setRatio({ input: parsed.value, output: parsed.complementValue });
+    } else {
+      setInputText(parsed.complementDisplay);
+      setRatio({ input: parsed.complementValue, output: parsed.value });
+    }
   };
 
-  const updateOutput = (raw: string): void => {
-    if (raw.trim() === "") {
-      setOutputText("");
-      return;
-    }
-    const parsed = parsePercent(raw);
-    if (!parsed) return;
-    setSelectedKey(null);
-    setInputText(parsed.complementDisplay);
-    setOutputText(parsed.display);
-    setRatio({ input: parsed.complementValue, output: parsed.value });
-  };
+  const updateInput = (raw: string): void => updatePercent("input", raw);
+  const updateOutput = (raw: string): void => updatePercent("output", raw);
 
   const comparison = useMemo(
     () => buildComparison(snapshot.models, ratio),
@@ -584,7 +635,7 @@ export function ParetoExplorer({
             {filteredFrontierRows.length} of {frontierRows.length} shown
           </p>
         </div>
-        <div className="mt-4 overflow-x-auto">
+        <ScrollableTableRegion label="Scrollable frontier models table">
           <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
             <caption className="sr-only">
               Models on the Pareto frontier at the current input and output
@@ -651,7 +702,7 @@ export function ParetoExplorer({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       </section>
 
       <section
@@ -676,7 +727,7 @@ export function ParetoExplorer({
             {filteredAllRows.length} of {allRows.length} shown
           </p>
         </div>
-        <div className="mt-4 overflow-x-auto">
+        <ScrollableTableRegion label="Scrollable all compared models table">
           <table className="w-full min-w-[52rem] border-collapse text-left text-sm">
             <caption className="sr-only">
               All compared models with intelligence, current weighted cost,
@@ -749,7 +800,7 @@ export function ParetoExplorer({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       </section>
 
       {/* Method */}

@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ComparisonPoint } from "@/lib/pareto";
 import {
@@ -22,6 +23,7 @@ const PLOT_TOP = MARGIN.top;
 const PLOT_BOTTOM = HEIGHT - MARGIN.bottom;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
+const MAX_X_TICKS = 8;
 
 type ParetoChartProps = {
   points: ComparisonPoint[];
@@ -39,9 +41,38 @@ type PlottedPoint = {
   matchesQuery: boolean;
 };
 
-function costNumber(cost: string): number {
-  const value = Number(cost);
-  return Number.isFinite(value) ? value : 0;
+type CostScale = {
+  decimal: Decimal;
+  log10: number | null;
+};
+
+function log10FromDecimal(value: Decimal): number {
+  const [mantissa, exponent] = value.toExponential().split("e");
+  return Number(exponent) + Math.log10(Number(mantissa));
+}
+
+function parseCostScale(cost: string): CostScale {
+  let decimal: Decimal;
+  try {
+    decimal = new Decimal(cost);
+  } catch {
+    return { decimal: new Decimal(0), log10: null };
+  }
+  if (!decimal.isFinite() || !decimal.gt(0)) {
+    return { decimal, log10: null };
+  }
+  return { decimal, log10: log10FromDecimal(decimal) };
+}
+
+function formatAxisCostAtLog(log10: number): string {
+  if (!Number.isFinite(log10)) return "";
+  if (log10 >= -6 && log10 <= 20) {
+    return formatAxisCost(10 ** log10);
+  }
+  const exponent = Math.floor(log10);
+  const mantissa = 10 ** (log10 - exponent);
+  const rounded = Number(mantissa.toPrecision(3));
+  return `$${rounded}e${exponent >= 0 ? "+" : ""}${exponent}`;
 }
 
 function stepAfterPath(coordinates: Array<{ x: number; y: number }>): string {
@@ -100,10 +131,24 @@ export function ParetoChart({
     );
   }
 
-  const hasFree = points.some((point) => costNumber(point.cost) === 0);
-  const positiveCosts = points
-    .map((point) => costNumber(point.cost))
-    .filter((cost) => cost > 0);
+  const costScales = new Map<string, CostScale>();
+  for (const point of points) {
+    if (!costScales.has(point.cost)) {
+      costScales.set(point.cost, parseCostScale(point.cost));
+    }
+  }
+  const scaleForCost = (cost: string): CostScale =>
+    costScales.get(cost) ?? parseCostScale(cost);
+
+  const hasFree = Array.from(costScales.values()).some((scale) =>
+    scale.decimal.isZero(),
+  );
+  const positiveCosts = Array.from(costScales.values())
+    .filter(
+      (scale): scale is CostScale & { log10: number } =>
+        scale.log10 !== null,
+    )
+    .sort((a, b) => a.decimal.comparedTo(b.decimal));
 
   const freeLaneWidth = hasFree ? Math.min(76, PLOT_WIDTH * 0.16) : 0;
   const freeLeft = PLOT_LEFT;
@@ -114,31 +159,39 @@ export function ParetoChart({
   let logMin = 0;
   let logMax = 1;
   if (positiveCosts.length > 0) {
-    const logs = positiveCosts.map((cost) => Math.log10(cost));
+    const logs = positiveCosts.map((scale) => scale.log10);
     let min = Math.min(...logs);
     let max = Math.max(...logs);
     if (min === max) {
-      min -= 0.6;
-      max += 0.6;
+      const pad = Math.max(0.6, Math.abs(min) * 1e-9);
+      min -= pad;
+      max += pad;
     } else {
       const pad = (max - min) * 0.08;
       min -= pad;
       max += pad;
     }
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+      const center = Number.isFinite(min) ? min : 0;
+      min = center - 1;
+      max = center + 1;
+    }
     logMin = min;
     logMax = max;
   }
 
-  const xForCost = (cost: number): number => {
-    if (cost <= 0) {
-      return freeLeft + freeLaneWidth / 2;
-    }
+  const xForLog = (log10: number): number => {
     if (positiveCosts.length === 0) {
       return (positiveLeft + positiveRight) / 2;
     }
-    const t = (Math.log10(cost) - logMin) / (logMax - logMin);
+    const t = (log10 - logMin) / (logMax - logMin);
     return positiveLeft + t * (positiveRight - positiveLeft);
   };
+
+  const xForScale = (scale: CostScale): number =>
+    scale.log10 === null
+      ? freeLeft + freeLaneWidth / 2
+      : xForLog(scale.log10);
 
   const qs = points.map((point) => point.intelligence);
   const rawQMin = Math.min(...qs);
@@ -161,11 +214,10 @@ export function ParetoChart({
   };
 
   const plotted: PlottedPoint[] = points.map((point) => {
-    const cost = costNumber(point.cost);
     return {
       point,
       key: coordinateKey(point),
-      cx: xForCost(cost),
+      cx: xForScale(scaleForCost(point.cost)),
       cy: yForQ(point.intelligence),
       isFrontier: point.isFrontier,
       matchesQuery:
@@ -181,7 +233,7 @@ export function ParetoChart({
 
   const frontierOrdered = plotted
     .filter((entry) => entry.isFrontier)
-    .sort((a, b) => costNumber(a.point.cost) - costNumber(b.point.cost));
+    .sort((a, b) => compareDecimalStrings(a.point.cost, b.point.cost));
   const frontierPath = stepAfterPath(
     frontierOrdered.map((entry) => ({ x: entry.cx, y: entry.cy })),
   );
@@ -191,35 +243,61 @@ export function ParetoChart({
     (_, index) => qMin + ((qMax - qMin) * index) / 4,
   );
 
-  let xTicks: Array<{ value: number; x: number }> = [];
+  let xTicks: Array<{
+    key: string;
+    log10: number;
+    x: number;
+    label: string;
+  }> = [];
   if (positiveCosts.length > 0) {
-    const uniqueCosts = Array.from(new Set(positiveCosts)).sort(
-      (a, b) => a - b,
-    );
-    const powerTicks: number[] = [];
-    for (
-      let exponent = Math.ceil(logMin);
-      exponent <= Math.floor(logMax);
-      exponent += 1
-    ) {
-      powerTicks.push(10 ** exponent);
-    }
-
-    let tickValues: number[];
-    if (uniqueCosts.length === 1) {
-      tickValues = [uniqueCosts[0]];
-    } else if (powerTicks.length >= 2) {
-      tickValues = powerTicks;
+    if (positiveCosts.length === 1) {
+      const only = positiveCosts[0];
+      xTicks = [
+        {
+          key: `single-${only.log10}`,
+          log10: only.log10,
+          x: xForLog(only.log10),
+          label: formatAxisCostAtLog(only.log10),
+        },
+      ];
     } else {
-      const minCost = uniqueCosts[0];
-      const maxCost = uniqueCosts[uniqueCosts.length - 1];
-      tickValues = [minCost, Math.sqrt(minCost * maxCost), maxCost];
+      const firstExponent = Math.ceil(logMin);
+      const lastExponent = Math.floor(logMax);
+      const exponentCount = lastExponent - firstExponent + 1;
+      if (exponentCount >= 2) {
+        const step = Math.max(1, Math.ceil(exponentCount / MAX_X_TICKS));
+        const ticks: Array<{
+          key: string;
+          log10: number;
+          x: number;
+          label: string;
+        }> = [];
+        for (
+          let exponent = firstExponent;
+          exponent <= lastExponent;
+          exponent += step
+        ) {
+          ticks.push({
+            key: `power-${exponent}`,
+            log10: exponent,
+            x: xForLog(exponent),
+            label: formatAxisCostAtLog(exponent),
+          });
+        }
+        xTicks = ticks;
+      } else {
+        const min = positiveCosts[0];
+        const max = positiveCosts[positiveCosts.length - 1];
+        const midLog = (min.log10 + max.log10) / 2;
+        const fallbackLogs = [min.log10, midLog, max.log10];
+        xTicks = fallbackLogs.map((log, index) => ({
+          key: `fallback-${index}`,
+          log10: log,
+          x: xForLog(log),
+          label: formatAxisCostAtLog(log),
+        }));
+      }
     }
-
-    xTicks = tickValues.map((value) => ({
-      value,
-      x: xForCost(value),
-    }));
   }
 
   // Roving focus follows reading order: increasing cost, then increasing Q.
@@ -383,7 +461,7 @@ export function ParetoChart({
 
         {/* Vertical grid and x ticks */}
         {xTicks.map((tick) => (
-          <g key={`x-${tick.value}`}>
+          <g key={`x-${tick.key}`}>
             <line
               x1={tick.x}
               y1={PLOT_TOP}
@@ -399,7 +477,7 @@ export function ParetoChart({
               fontSize="11"
               fill="#a1a1aa"
             >
-              {formatAxisCost(tick.value)}
+              {tick.label}
             </text>
           </g>
         ))}

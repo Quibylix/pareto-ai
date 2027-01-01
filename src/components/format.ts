@@ -23,7 +23,13 @@ export function formatUsd(value: string | number): string {
 
   const fixed = decimal.toFixed(places);
   const [whole, fraction = ""] = fixed.split(".");
-  let trimmed = fraction.replace(/0+$/, "");
+  const significant = fraction.replace(/0+$/, "");
+  if (whole === "0" && significant === "") {
+    const [mantissa, exponent] = decimal.toExponential(3).split("e");
+    const trimmedMantissa = mantissa.replace(/\.?0+$/, "");
+    return `$${trimmedMantissa}e${exponent}`;
+  }
+  let trimmed = significant;
   if (trimmed.length < 2) trimmed = fraction.slice(0, 2).padEnd(2, "0");
 
   return `$${whole}.${trimmed}`;
