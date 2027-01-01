@@ -75,6 +75,22 @@ function expectAllComparedTable(allNames: string[]): void {
   expect(tableMatching(allNames)).toBeDefined();
 }
 
+function expectNotComparedSummaryWithout(
+  notComparedCount: number,
+  modelName: string,
+): void {
+  expect(
+    screen.getByRole("heading", { name: "Not compared" }),
+  ).toBeVisible();
+  expect(screen.getByText(`${notComparedCount} total`)).toBeVisible();
+  expect(
+    screen.queryAllByRole("button", { name: namePattern(modelName) }),
+  ).toHaveLength(0);
+  for (const table of screen.getAllByRole("table")) {
+    expect(textElementContains(table, modelName)).toBe(false);
+  }
+}
+
 function costPattern(cost: string): RegExp {
   const escaped = cost.replace(".", "\\.");
   const decimal = cost.includes(".") ? `${escaped}0*` : `${escaped}(?:\\.0+)?`;
@@ -379,9 +395,10 @@ describe("ratio controls and comparison recomputation", () => {
       /cost|\bc\b/i,
       costPattern("5.5"),
     );
-    expect(
-      screen.getAllByText("Missing Data Model").length,
-    ).toBeGreaterThan(0);
+    expectNotComparedSummaryWithout(
+      snapshot.notCompared.length,
+      missingModel.name,
+    );
 
     changePercent("Output %", 20);
 
@@ -392,9 +409,10 @@ describe("ratio controls and comparison recomputation", () => {
       /cost|\bc\b/i,
       costPattern("8.2"),
     );
-    expect(
-      screen.getAllByText("Missing Data Model").length,
-    ).toBeGreaterThan(0);
+    expectNotComparedSummaryWithout(
+      snapshot.notCompared.length,
+      missingModel.name,
+    );
   });
 
   it("supports the 0:100 and 100:0 edge ratios without changing eligibility", () => {
@@ -413,9 +431,10 @@ describe("ratio controls and comparison recomputation", () => {
       /cost|\bc\b/i,
       costPattern("1"),
     );
-    expect(
-      screen.getAllByText("Missing Data Model").length,
-    ).toBeGreaterThan(0);
+    expectNotComparedSummaryWithout(
+      snapshot.notCompared.length,
+      missingModel.name,
+    );
 
     changePercent("Output %", 0);
 
@@ -430,9 +449,10 @@ describe("ratio controls and comparison recomputation", () => {
       /cost|\bc\b/i,
       costPattern("10"),
     );
-    expect(
-      screen.getAllByText("Missing Data Model").length,
-    ).toBeGreaterThan(0);
+    expectNotComparedSummaryWithout(
+      snapshot.notCompared.length,
+      missingModel.name,
+    );
   });
 
   it("keeps the ratio and other field unchanged while a percent field is blank and restores it on blur", () => {
