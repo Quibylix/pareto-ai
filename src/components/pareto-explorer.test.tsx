@@ -130,6 +130,85 @@ function expectAccessibleItem(name: string): HTMLElement {
   return items[0];
 }
 
+const NOT_COMPARED_CATEGORY_ORDER = [
+  "intelligence",
+  "pricing",
+  "both",
+] as const;
+
+const NOT_COMPARED_CATEGORY_TITLES = {
+  intelligence: "Missing or unusable intelligence",
+  pricing: "Missing or unusable pricing",
+  both: "Missing or unusable intelligence and pricing (both)",
+} as const;
+
+const MISSING_FIELD_LABELS_FOR_TEST = {
+  intelligence: "Intelligence",
+  promptPrice: "Prompt price",
+  completionPrice: "Completion price",
+} as const;
+
+type NotComparedTestEntry = ReturnType<typeof notComparedEntry>;
+
+function expectedNotComparedGroups(entries: NotComparedTestEntry[]) {
+  return NOT_COMPARED_CATEGORY_ORDER.map((category) => ({
+    category,
+    title: NOT_COMPARED_CATEGORY_TITLES[category],
+    entries: entries.filter((entry) => entry.category === category),
+  })).filter((group) => group.entries.length > 0);
+}
+
+function notComparedSection(): HTMLElement {
+  return screen.getByRole("region", { name: /^not compared$/i });
+}
+
+function accessibleListItemsContaining(name: string): HTMLElement[] {
+  return screen
+    .queryAllByRole("listitem")
+    .filter((item) => textElementContains(item, name));
+}
+
+function expectNotComparedEntryAccessible(
+  section: HTMLElement,
+  entry: NotComparedTestEntry,
+): HTMLElement {
+  const items = within(section)
+    .queryAllByRole("listitem")
+    .filter((item) => textElementContains(item, entry.name));
+  expect(items.length).toBeGreaterThan(0);
+  return items[0];
+}
+
+function expectNotComparedContentHidden(
+  entries: NotComparedTestEntry[],
+): void {
+  const section = notComparedSection();
+  expect(within(section).queryAllByRole("listitem")).toHaveLength(0);
+  expect(
+    within(section).queryAllByRole("heading", { level: 3 }),
+  ).toHaveLength(0);
+  for (const entry of entries) {
+    expect(accessibleListItemsContaining(entry.name)).toHaveLength(0);
+  }
+  for (const group of expectedNotComparedGroups(entries)) {
+    expect(
+      screen.queryByRole("heading", {
+        name: new RegExp(escapeRegExp(group.title)),
+      }),
+    ).not.toBeInTheDocument();
+  }
+  const exposedTextParagraphs = within(section)
+    .queryAllByRole("paragraph")
+    .filter((paragraph) => {
+      const text = normalizedText(paragraph);
+      return (
+        /Missing or unusable:/i.test(text) ||
+        entries.some((entry) => text.includes(entry.name))
+      );
+    });
+  expect(exposedTextParagraphs).toHaveLength(0);
+}
+
 function normalizedText(root: Node): string {
   const parts: string[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1038,8 +1117,20 @@ describe("not compared, coverage, method, and attribution", () => {
     name: "Broken Data Model",
     missingFields: ["intelligence", "promptPrice"],
   });
+  const notComparedEntries = [
+    noIntelligence,
+    noPromptPrice,
+    noCompletionPrice,
+    brokenData,
+  ];
+  const notComparedSnapshot = makeSnapshot({
+    models: [comparedModel],
+    notCompared: notComparedEntries,
+    excluded: 2,
+  });
 
-  it("renders a Not compared section at the bottom with exact classifications", () => {
+  it("renders a Not compared section at the bottom with exact classifications", async () => {
+    const user = userEvent.setup();
     render(
       <ParetoExplorer
         snapshot={makeSnapshot({
@@ -1053,6 +1144,10 @@ describe("not compared, coverage, method, and attribution", () => {
           excluded: 2,
         })}
       />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Show not compared models" }),
     );
 
     const heading = screen.getByRole("heading", { name: /not compared/i });
@@ -1107,6 +1202,201 @@ describe("not compared, coverage, method, and attribution", () => {
     expect(bothItem.textContent).toMatch(/intelligence/i);
     expect(bothItem.textContent).toMatch(/prompt\s*price/i);
     expect(bothItem.textContent).not.toMatch(/completion\s*price/i);
+  });
+
+  it("is collapsed by default with one disclosure control and hidden content", () => {
+    render(<ParetoExplorer snapshot={notComparedSnapshot} />);
+
+    expect(
+      screen.getByRole("heading", { name: "Not compared" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(`${notComparedEntries.length} total`),
+    ).toBeVisible();
+
+    expect(
+      screen.getAllByRole("button", { name: /not compared models/i }),
+    ).toHaveLength(1);
+    const disclosure = screen.getByRole("button", {
+      name: "Show not compared models",
+    });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    const controlsId = disclosure.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
+    expect(document.getElementById(controlsId ?? "")).not.toBeNull();
+
+    expectNotComparedContentHidden(notComparedEntries);
+  });
+
+  it("expands and collapses with group headings, entries, and exact fields", async () => {
+    const user = userEvent.setup();
+    render(<ParetoExplorer snapshot={notComparedSnapshot} />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Show not compared models" }),
+    );
+
+    const hideButton = screen.getByRole("button", {
+      name: "Hide not compared models",
+    });
+    expect(hideButton).toHaveAttribute("aria-expanded", "true");
+    const controlsId = hideButton.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
+    const controlled = document.getElementById(controlsId ?? "");
+    expect(controlled).not.toBeNull();
+
+    const section = notComparedSection();
+    const groups = expectedNotComparedGroups(notComparedEntries);
+    const groupHeadings = within(section).getAllByRole("heading", {
+      level: 3,
+    });
+    expect(groupHeadings).toHaveLength(groups.length);
+    groups.forEach((group, index) => {
+      const unit = group.entries.length === 1 ? "model" : "models";
+      expect(groupHeadings[index]).toHaveAccessibleName(
+        new RegExp(
+          `${escapeRegExp(group.title)}\\s*\\(${group.entries.length} ${unit}\\)`,
+        ),
+      );
+    });
+
+    expect(within(section).getAllByRole("listitem")).toHaveLength(
+      notComparedEntries.length,
+    );
+    for (const entry of notComparedEntries) {
+      const item = expectNotComparedEntryAccessible(section, entry);
+      const classification = normalizedText(item)
+        .split("Missing or unusable:")[1]
+        ?.trim();
+      const expectedFields = entry.missingFields
+        .map((field) => MISSING_FIELD_LABELS_FOR_TEST[field])
+        .join(", ");
+      expect(classification).toBe(expectedFields);
+    }
+    if (controlled) {
+      expect(within(controlled).getAllByRole("listitem")).toHaveLength(
+        notComparedEntries.length,
+      );
+    }
+
+    await user.click(hideButton);
+
+    const showButton = screen.getByRole("button", {
+      name: "Show not compared models",
+    });
+    expect(showButton).toHaveAttribute("aria-expanded", "false");
+    expectNotComparedContentHidden(notComparedEntries);
+  });
+
+  it.each([
+    { label: "Enter", key: "{Enter}" },
+    { label: "Space", key: " " },
+  ])(
+    "toggles expansion with $label keyboard activation",
+    async ({ key }) => {
+      const user = userEvent.setup();
+      render(<ParetoExplorer snapshot={notComparedSnapshot} />);
+
+      const showButton = screen.getByRole("button", {
+        name: "Show not compared models",
+      });
+      showButton.focus();
+      expect(showButton).toHaveFocus();
+
+      await user.keyboard(key);
+
+      let toggle = screen.getByRole("button", {
+        name: "Hide not compared models",
+      });
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      expect(toggle).toHaveFocus();
+      expect(
+        within(notComparedSection()).getAllByRole("listitem"),
+      ).toHaveLength(notComparedEntries.length);
+
+      await user.keyboard(key);
+
+      toggle = screen.getByRole("button", {
+        name: "Show not compared models",
+      });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(toggle).toHaveFocus();
+      expect(
+        within(notComparedSection()).queryAllByRole("listitem"),
+      ).toHaveLength(0);
+    },
+  );
+
+  it("keeps the expanded state across ratio edits and search typing and resets on a fresh render", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <ParetoExplorer snapshot={notComparedSnapshot} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Show not compared models" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(
+      screen.getByRole("button", { name: "Show not compared models" }),
+    );
+
+    const input = percentInput("Input %");
+    await user.clear(input);
+    await user.type(input, "50");
+
+    expectDisplayedPercent("Input %", 50);
+    expectDisplayedPercent("Output %", 50);
+    expect(
+      screen.getByRole("button", { name: "Hide not compared models" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    for (const entry of notComparedEntries) {
+      expectNotComparedEntryAccessible(notComparedSection(), entry);
+    }
+
+    const search = screen.getByLabelText("Search models");
+    await user.type(search, "Compared");
+    expect(search).toHaveValue("Compared");
+
+    expect(
+      screen.getByRole("button", { name: "Hide not compared models" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    for (const entry of notComparedEntries) {
+      expectNotComparedEntryAccessible(notComparedSection(), entry);
+    }
+
+    unmount();
+
+    render(<ParetoExplorer snapshot={notComparedSnapshot} />);
+    expect(
+      screen.getByRole("button", { name: "Show not compared models" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expectNotComparedContentHidden(notComparedEntries);
+  });
+
+  it("shows the empty-state message without a disclosure control when there are no not-compared models", () => {
+    render(
+      <ParetoExplorer
+        snapshot={makeSnapshot({
+          models: [comparedModel],
+          notCompared: [],
+          excluded: 2,
+        })}
+      />,
+    );
+
+    expect(
+      screen.queryAllByRole("button", { name: /not compared models/i }),
+    ).toHaveLength(0);
+    expect(
+      screen.getByRole("heading", { name: "Not compared" }),
+    ).toBeVisible();
+    expect(screen.getByText("0 total")).toBeVisible();
+    expect(
+      screen.getByText(
+        "All in-scope models have usable intelligence and pricing data, so none are listed here.",
+      ),
+    ).toBeVisible();
   });
 
   it("shows reconciled coverage counts, fetch time, and attribution", () => {
