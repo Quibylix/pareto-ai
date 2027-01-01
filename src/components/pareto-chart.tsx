@@ -1,0 +1,507 @@
+import type { KeyboardEvent } from "react";
+import type { ComparisonPoint } from "@/lib/pareto";
+import {
+  coordinateKey,
+  formatAxisCost,
+  formatAxisQ,
+  formatQ,
+  formatUsd,
+  matchesSearch,
+  truncateLabel,
+} from "@/components/format";
+
+const WIDTH = 840;
+const HEIGHT = 440;
+const MARGIN = { top: 30, right: 26, bottom: 68, left: 74 };
+const PLOT_LEFT = MARGIN.left;
+const PLOT_RIGHT = WIDTH - MARGIN.right;
+const PLOT_TOP = MARGIN.top;
+const PLOT_BOTTOM = HEIGHT - MARGIN.bottom;
+const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
+const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
+
+type ParetoChartProps = {
+  points: ComparisonPoint[];
+  selectedKey: string | null;
+  onSelect: (key: string) => void;
+  searchQuery: string;
+};
+
+type PlottedPoint = {
+  point: ComparisonPoint;
+  key: string;
+  cx: number;
+  cy: number;
+  isFrontier: boolean;
+  matchesQuery: boolean;
+};
+
+function costNumber(cost: string): number {
+  const value = Number(cost);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function stepAfterPath(coordinates: Array<{ x: number; y: number }>): string {
+  if (coordinates.length < 2) return "";
+  let path = `M ${coordinates[0].x} ${coordinates[0].y}`;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    path += ` H ${coordinates[index].x} V ${coordinates[index].y}`;
+  }
+  return path;
+}
+
+export function ParetoChart({
+  points,
+  selectedKey,
+  onSelect,
+  searchQuery,
+}: ParetoChartProps) {
+  if (points.length === 0) {
+    return (
+      <div
+        role="status"
+        className="flex min-h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-zinc-950/60 p-8 text-center"
+      >
+        <p className="font-medium text-zinc-200">
+          No comparable models to plot yet.
+        </p>
+        <p className="max-w-md text-sm leading-6 text-zinc-500">
+          In-scope models with missing or unusable intelligence or pricing data
+          are listed under Not compared below.
+        </p>
+      </div>
+    );
+  }
+
+  const hasFree = points.some((point) => costNumber(point.cost) === 0);
+  const positiveCosts = points
+    .map((point) => costNumber(point.cost))
+    .filter((cost) => cost > 0);
+
+  const freeLaneWidth = hasFree ? Math.min(76, PLOT_WIDTH * 0.16) : 0;
+  const freeLeft = PLOT_LEFT;
+  const freeRight = freeLeft + freeLaneWidth;
+  const positiveLeft = hasFree ? freeRight + 18 : PLOT_LEFT;
+  const positiveRight = PLOT_RIGHT;
+
+  let logMin = 0;
+  let logMax = 1;
+  if (positiveCosts.length > 0) {
+    const logs = positiveCosts.map((cost) => Math.log10(cost));
+    let min = Math.min(...logs);
+    let max = Math.max(...logs);
+    if (min === max) {
+      min -= 0.6;
+      max += 0.6;
+    } else {
+      const pad = (max - min) * 0.08;
+      min -= pad;
+      max += pad;
+    }
+    logMin = min;
+    logMax = max;
+  }
+
+  const xForCost = (cost: number): number => {
+    if (cost <= 0) {
+      return freeLeft + freeLaneWidth / 2;
+    }
+    if (positiveCosts.length === 0) {
+      return (positiveLeft + positiveRight) / 2;
+    }
+    const t = (Math.log10(cost) - logMin) / (logMax - logMin);
+    return positiveLeft + t * (positiveRight - positiveLeft);
+  };
+
+  const qs = points.map((point) => point.intelligence);
+  const rawQMin = Math.min(...qs);
+  const rawQMax = Math.max(...qs);
+  let qMin = rawQMin;
+  let qMax = rawQMax;
+  if (qMin === qMax) {
+    const pad = Math.max(1, Math.abs(qMin) * 0.06);
+    qMin -= pad;
+    qMax += pad;
+  } else {
+    const pad = (qMax - qMin) * 0.1;
+    qMin -= pad;
+    qMax += pad;
+  }
+
+  const yForQ = (value: number): number => {
+    const t = (value - qMin) / (qMax - qMin);
+    return PLOT_BOTTOM - t * PLOT_HEIGHT;
+  };
+
+  const plotted: PlottedPoint[] = points.map((point) => {
+    const cost = costNumber(point.cost);
+    return {
+      point,
+      key: coordinateKey(point),
+      cx: xForCost(cost),
+      cy: yForQ(point.intelligence),
+      isFrontier: point.isFrontier,
+      matchesQuery:
+        searchQuery.trim().length > 0 &&
+        point.models.some((model) => matchesSearch(model.name, searchQuery)),
+    };
+  });
+
+  // Draw dominated points first so frontier markers stay on top.
+  const orderedPoints = [...plotted].sort(
+    (a, b) => Number(a.isFrontier) - Number(b.isFrontier),
+  );
+
+  const frontierOrdered = plotted
+    .filter((entry) => entry.isFrontier)
+    .sort((a, b) => costNumber(a.point.cost) - costNumber(b.point.cost));
+  const frontierPath = stepAfterPath(
+    frontierOrdered.map((entry) => ({ x: entry.cx, y: entry.cy })),
+  );
+
+  const yTicks = Array.from(
+    { length: 5 },
+    (_, index) => qMin + ((qMax - qMin) * index) / 4,
+  );
+
+  let xTicks: Array<{ value: number; x: number }> = [];
+  if (positiveCosts.length > 0) {
+    const uniqueCosts = Array.from(new Set(positiveCosts)).sort(
+      (a, b) => a - b,
+    );
+    const powerTicks: number[] = [];
+    for (
+      let exponent = Math.ceil(logMin);
+      exponent <= Math.floor(logMax);
+      exponent += 1
+    ) {
+      powerTicks.push(10 ** exponent);
+    }
+
+    let tickValues: number[];
+    if (uniqueCosts.length === 1) {
+      tickValues = [uniqueCosts[0]];
+    } else if (powerTicks.length >= 2) {
+      tickValues = powerTicks;
+    } else {
+      const minCost = uniqueCosts[0];
+      const maxCost = uniqueCosts[uniqueCosts.length - 1];
+      tickValues = [minCost, Math.sqrt(minCost * maxCost), maxCost];
+    }
+
+    xTicks = tickValues.map((value) => ({
+      value,
+      x: xForCost(value),
+    }));
+  }
+
+  const handleKeyDown = (
+    event: KeyboardEvent<SVGGElement>,
+    key: string,
+  ): void => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSelect(key);
+    }
+  };
+
+  return (
+    <div className="w-full">
+      <svg
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        className="h-auto w-full"
+        preserveAspectRatio="xMidYMid meet"
+        role="group"
+        aria-label="Scatter plot of intelligence versus weighted cost. Full values are listed in the tables below."
+        aria-describedby="chart-description"
+      >
+        <title>Intelligence versus weighted cost</title>
+
+        {/* Plot background */}
+        <rect
+          x={PLOT_LEFT}
+          y={PLOT_TOP}
+          width={PLOT_WIDTH}
+          height={PLOT_HEIGHT}
+          fill="rgba(24, 24, 27, 0.72)"
+          stroke="rgba(255, 255, 255, 0.1)"
+          strokeWidth="1"
+        />
+
+        {hasFree ? (
+          <g>
+            <rect
+              x={freeLeft}
+              y={PLOT_TOP}
+              width={freeLaneWidth}
+              height={PLOT_HEIGHT}
+              fill="rgba(245, 158, 11, 0.08)"
+              stroke="rgba(245, 158, 11, 0.35)"
+              strokeWidth="1"
+            />
+            <line
+              x1={freeRight}
+              y1={PLOT_TOP}
+              x2={freeRight}
+              y2={PLOT_BOTTOM}
+              stroke="rgba(245, 158, 11, 0.45)"
+              strokeWidth="1"
+              strokeDasharray="4 4"
+            />
+            <text
+              x={freeLeft + freeLaneWidth / 2}
+              y={PLOT_BOTTOM + 24}
+              textAnchor="middle"
+              fontSize="12"
+              fontWeight="600"
+              fill="#fbbf24"
+            >
+              Free
+            </text>
+          </g>
+        ) : null}
+
+        {/* Horizontal grid and y ticks */}
+        {yTicks.map((tick) => {
+          const y = yForQ(tick);
+          return (
+            <g key={`y-${tick}`}>
+              <line
+                x1={PLOT_LEFT}
+                y1={y}
+                x2={PLOT_RIGHT}
+                y2={y}
+                stroke="rgba(255, 255, 255, 0.07)"
+                strokeWidth="1"
+              />
+              <text
+                x={PLOT_LEFT - 12}
+                y={y + 4}
+                textAnchor="end"
+                fontSize="11"
+                fill="#a1a1aa"
+              >
+                {formatAxisQ(tick)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Vertical grid and x ticks */}
+        {xTicks.map((tick) => (
+          <g key={`x-${tick.value}`}>
+            <line
+              x1={tick.x}
+              y1={PLOT_TOP}
+              x2={tick.x}
+              y2={PLOT_BOTTOM}
+              stroke="rgba(255, 255, 255, 0.07)"
+              strokeWidth="1"
+            />
+            <text
+              x={tick.x}
+              y={PLOT_BOTTOM + 24}
+              textAnchor="middle"
+              fontSize="11"
+              fill="#a1a1aa"
+            >
+              {formatAxisCost(tick.value)}
+            </text>
+          </g>
+        ))}
+
+        {/* Axis titles */}
+        <text
+          x={(PLOT_LEFT + PLOT_RIGHT) / 2}
+          y={HEIGHT - 14}
+          textAnchor="middle"
+          fontSize="12"
+          fill="#d4d4d8"
+        >
+          {positiveCosts.length > 0
+            ? "Cost (USD per 1M tokens, log scale)"
+            : "Cost (USD per 1M tokens)"}
+        </text>
+        <text
+          x={20}
+          y={(PLOT_TOP + PLOT_BOTTOM) / 2}
+          textAnchor="middle"
+          fontSize="12"
+          fill="#d4d4d8"
+          transform={`rotate(-90 20 ${(PLOT_TOP + PLOT_BOTTOM) / 2})`}
+        >
+          Intelligence (Q)
+        </text>
+
+        {/* Step-after frontier line */}
+        {frontierPath ? (
+          <path
+            d={frontierPath}
+            fill="none"
+            stroke="#fcd34d"
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            opacity="0.9"
+            pointerEvents="none"
+          />
+        ) : null}
+
+        {/* Coordinate markers */}
+        {orderedPoints.map((entry) => {
+          const { point, key, cx, cy, isFrontier, matchesQuery } = entry;
+          const isSelected = key === selectedKey;
+          const modelCount = point.models.length;
+          const firstName = point.models[0]?.name ?? "Unknown model";
+          const namesLabel = point.models.map((model) => model.name).join(", ");
+          const ariaLabel = `${namesLabel}${
+            modelCount > 1 ? ` (${modelCount} models)` : ""
+          }. Intelligence ${formatQ(
+            point.intelligence,
+          )} (Q), weighted cost ${formatUsd(
+            point.cost,
+          )} per 1M tokens. ${
+            isFrontier ? "On the Pareto frontier" : "Dominated"
+          }.`;
+
+          const countOnLeft = cx > PLOT_RIGHT - 52;
+          const countX = isFrontier
+            ? cx
+            : cx + (countOnLeft ? -10 : 10);
+          const countAnchor = isFrontier
+            ? "middle"
+            : countOnLeft
+              ? "end"
+              : "start";
+          const countY = isFrontier ? cy + 25 : cy - 8;
+
+          let frontierLabelX = cx;
+          let frontierLabelAnchor: "start" | "middle" | "end" = "middle";
+          if (cx > PLOT_RIGHT - 120) {
+            frontierLabelX = cx + 8;
+            frontierLabelAnchor = "end";
+          } else if (cx < PLOT_LEFT + 60) {
+            frontierLabelX = cx - 8;
+            frontierLabelAnchor = "start";
+          } else if (cx < PLOT_LEFT + 120) {
+            frontierLabelX = cx + 8;
+            frontierLabelAnchor = "start";
+          }
+          const frontierLabelY = Math.max(PLOT_TOP + 14, cy - 18);
+
+          return (
+            <g
+              key={key}
+              role="button"
+              tabIndex={0}
+              aria-label={ariaLabel}
+              aria-pressed={isSelected}
+              className="chart-point"
+              onClick={() => onSelect(key)}
+              onKeyDown={(event) => handleKeyDown(event, key)}
+            >
+              <title>{ariaLabel}</title>
+              <circle
+                cx={cx}
+                cy={cy}
+                r={17}
+                fill="transparent"
+                className="chart-focus-ring"
+                strokeWidth="2"
+              />
+
+              {matchesQuery ? (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={15}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="1.5"
+                  strokeDasharray="2 3"
+                  pointerEvents="none"
+                />
+              ) : null}
+
+              {isSelected ? (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={14}
+                  fill="none"
+                  stroke="#e4e4e7"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 2"
+                  pointerEvents="none"
+                />
+              ) : null}
+
+              {isFrontier ? (
+                <>
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={11}
+                    fill="none"
+                    stroke="#fcd34d"
+                    strokeWidth="1.5"
+                    opacity="0.65"
+                    pointerEvents="none"
+                  />
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={7}
+                    fill="#fbbf24"
+                    stroke="#fef3c7"
+                    strokeWidth="1.5"
+                    className="chart-marker"
+                  />
+                </>
+              ) : (
+                <path
+                  d={`M ${cx} ${cy - 5.5} L ${cx + 5.5} ${cy} L ${cx} ${
+                    cy + 5.5
+                  } L ${cx - 5.5} ${cy} Z`}
+                  fill="#71717a"
+                  stroke="#d4d4d8"
+                  strokeWidth="1"
+                  className="chart-marker"
+                />
+              )}
+
+              {modelCount > 1 ? (
+                <text
+                  x={countX}
+                  y={countY}
+                  textAnchor={countAnchor}
+                  fontSize="11"
+                  fontWeight="500"
+                  fill="#e4e4e7"
+                  pointerEvents="none"
+                >
+                  {modelCount} models
+                </text>
+              ) : null}
+
+              {isFrontier ? (
+                <text
+                  x={frontierLabelX}
+                  y={frontierLabelY}
+                  textAnchor={frontierLabelAnchor}
+                  fontSize="11"
+                  fontWeight="600"
+                  fill="#fde68a"
+                  pointerEvents="none"
+                >
+                  {truncateLabel(firstName)}
+                  {modelCount > 1 ? ` +${modelCount - 1}` : ""}
+                </text>
+              ) : null}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
