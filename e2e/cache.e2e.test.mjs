@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   E2E_MODEL_NAMES,
+  E2E_OPENROUTER_URL,
   buildOpenRouterPayload,
 } from "./fixtures.mjs";
 
@@ -33,9 +34,6 @@ const preloadPath = path.join(
   "e2e",
   "mock-openrouter-preload.cjs",
 );
-const tempBase = existsSync("/tmp/opencode")
-  ? "/tmp/opencode"
-  : os.tmpdir();
 
 function readMockCalls(logFile) {
   if (!existsSync(logFile)) return [];
@@ -62,15 +60,19 @@ function getFreePort() {
   });
 }
 
+function childHasExited(child) {
+  return !child || child.exitCode !== null || child.signalCode !== null;
+}
+
 function waitForPort(port, timeoutMs, child, getOutput) {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
 
     const attempt = () => {
-      if (child.exitCode !== null) {
+      if (childHasExited(child)) {
         reject(
           new Error(
-            `Next server exited early with code ${child.exitCode}\n${getOutput()}`,
+            `Next server exited early (code ${child.exitCode}, signal ${child.signalCode})\n${getOutput()}`,
           ),
         );
         return;
@@ -99,7 +101,7 @@ function waitForPort(port, timeoutMs, child, getOutput) {
 }
 
 async function stopProcess(child) {
-  if (!child || child.exitCode !== null) return;
+  if (childHasExited(child)) return;
   await new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
@@ -132,7 +134,7 @@ async function stopProcess(child) {
 
 describe("production cache and build", () => {
   it("builds without upstream calls and caches snapshot generation across requests", async () => {
-    const tempDir = mkdtempSync(path.join(tempBase, "pareto-e2e-"));
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), "pareto-e2e-"));
     const payloadFile = path.join(tempDir, "openrouter-payload.json");
     const callLogFile = path.join(tempDir, "openrouter-calls.log");
     writeFileSync(
@@ -150,13 +152,14 @@ describe("production cache and build", () => {
       ]
         .filter(Boolean)
         .join(" "),
+      PARETO_E2E_OPENROUTER_URL: E2E_OPENROUTER_URL,
       PARETO_E2E_PAYLOAD_FILE: payloadFile,
       PARETO_E2E_CALL_LOG: callLogFile,
     };
 
     let server = null;
     const killServerOnExit = () => {
-      if (server && server.exitCode === null) {
+      if (!childHasExited(server)) {
         try {
           process.kill(-server.pid, "SIGKILL");
         } catch {
@@ -171,6 +174,8 @@ describe("production cache and build", () => {
     process.once("exit", killServerOnExit);
 
     try {
+      // This black-box test builds the app fresh and takes ownership of .next.
+      rmSync(path.join(rootDir, ".next"), { recursive: true, force: true });
       const build = spawnSync(process.execPath, [nextBin, "build"], {
         cwd: rootDir,
         env,

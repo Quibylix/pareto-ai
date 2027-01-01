@@ -3,11 +3,12 @@
 
 const fs = require("node:fs");
 
-const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
-const originalFetch = globalThis.fetch;
+const openRouterModelsUrl = process.env.PARETO_E2E_OPENROUTER_URL;
 
-if (typeof originalFetch !== "function") {
-  throw new Error("global fetch is unavailable for the OpenRouter mock preload");
+if (!openRouterModelsUrl) {
+  throw new Error(
+    "PARETO_E2E_OPENROUTER_URL is required for the OpenRouter mock preload",
+  );
 }
 
 function requestUrl(input) {
@@ -17,9 +18,9 @@ function requestUrl(input) {
   return String(input);
 }
 
-globalThis.fetch = async function mockOpenRouterFetch(input, init) {
+globalThis.fetch = async function mockOpenRouterFetch(input) {
   const url = requestUrl(input);
-  if (url === OPENROUTER_MODELS_URL) {
+  if (url === openRouterModelsUrl) {
     const payloadFile = process.env.PARETO_E2E_PAYLOAD_FILE;
     const callLogFile = process.env.PARETO_E2E_CALL_LOG;
     if (!payloadFile || !callLogFile) {
@@ -34,5 +35,5 @@ globalThis.fetch = async function mockOpenRouterFetch(input, init) {
       headers: { "content-type": "application/json" },
     });
   }
-  return originalFetch.call(globalThis, input, init);
+  throw new Error(`unexpected network request blocked: ${url}`);
 };
