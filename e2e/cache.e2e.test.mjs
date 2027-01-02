@@ -43,6 +43,17 @@ function readMockCalls(logFile) {
     .filter(Boolean);
 }
 
+function expectCollapsedNotComparedHtml(html) {
+  // Next embeds serialized client props in inline scripts, so inspect only the
+  // server-rendered markup when checking what the page exposes.
+  const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  // The Not compared list is collapsed by default, so SSR exposes only its
+  // section heading and disclosure control, not the entry details.
+  expect(markup).toContain("Not compared");
+  expect(markup).toContain("Show not compared models");
+  expect(markup).not.toContain(E2E_MODEL_NAMES.missing);
+}
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -224,7 +235,7 @@ describe("production cache and build", () => {
       expect(firstResponse.status, serverOutput).toBe(200);
       expect(firstHtml).toContain(E2E_MODEL_NAMES.frontier);
       expect(firstHtml).toContain(E2E_MODEL_NAMES.dominated);
-      expect(firstHtml).toContain(E2E_MODEL_NAMES.missing);
+      expectCollapsedNotComparedHtml(firstHtml);
 
       const secondResponse = await fetch(
         `http://127.0.0.1:${port}/`,
@@ -233,7 +244,7 @@ describe("production cache and build", () => {
       expect(secondResponse.status, serverOutput).toBe(200);
       expect(secondHtml).toContain(E2E_MODEL_NAMES.frontier);
       expect(secondHtml).toContain(E2E_MODEL_NAMES.dominated);
-      expect(secondHtml).toContain(E2E_MODEL_NAMES.missing);
+      expectCollapsedNotComparedHtml(secondHtml);
 
       expect(readMockCalls(callLogFile)).toHaveLength(1);
     } finally {

@@ -22,7 +22,8 @@ Pareto frontier: the models nothing else beats on both intelligence and price.
   `~`, or have a non-null `alias_target` are excluded before eligibility checks.
 - **Missing data:** remaining entries without usable Q, both prompt and
   completion prices, or both are excluded from the chart and listed in the
-  **Not compared** section at the bottom of the page.
+  **Not compared** section at the bottom of the page. The grouped list is
+  collapsed by default and can be shown or hidden with its disclosure button.
 - **Chart and tables:** all comparable models are plotted. Positive costs use a
   logarithmic scale; zero-cost models use a separate Free lane. Equivalent
   models share a coordinate marker with a count and are listed individually in
