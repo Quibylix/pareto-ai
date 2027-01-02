@@ -59,12 +59,21 @@ deployment where every instance must share one upstream refresh, configure a
 shared Next.js cache handler (for example `use cache: remote` on a platform that
 provides one) or accept one refresh per instance per hour.
 
+## Analytics
+
+The root layout mounts Vercel Web Analytics (`<Analytics />` from
+`@vercel/analytics/next`) for every page. It is client-side only, adds no
+visible UI, and does not send tracking data in development. To collect
+production data, enable Web Analytics for the project in the Vercel dashboard;
+no application environment variables or API keys are required.
+
 ## Stack
 
 - [Next.js](https://nextjs.org) 16 (App Router, Cache Components, Turbopack)
 - React 19 and TypeScript
 - Tailwind CSS 4
 - `decimal.js` for exact price and cost arithmetic
+- `@vercel/analytics` for Vercel Web Analytics
 - Vitest and React Testing Library for behavior tests
 
 ## Getting started
@@ -97,6 +106,7 @@ cleans up after itself.
 ```text
 src/
   app/
+    layout.tsx              root layout with metadata and Vercel Analytics
     page.tsx                server page, Suspense/connection, loading shell
     error.tsx               route error boundary with retry
     globals.css             Tailwind import and chart focus styles
